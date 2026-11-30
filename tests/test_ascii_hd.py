@@ -383,9 +383,35 @@ def test_flood_ceiling_stops_leak_into_bright_subject():
     assert fill[0, 0] and not fill[30, 30] and not fill[25, 25]
 
 
+def test_parse_flood_edges_validation():
+    assert ah.parse_flood_edges("all") == {"top", "bottom", "left", "right"}
+    assert ah.parse_flood_edges("sides") == {"left", "right"}
+    assert ah.parse_flood_edges("top, left") == {"top", "left"}
+    for bad in ("", "   ", "center", "top,bogus"):
+        with pytest.raises(SystemExit):
+            ah.parse_flood_edges(bad)
+
+
+def test_flood_edges_top_clears_sky_without_eating_bottom_coat():
+    """Chest-up portrait: dim blue sky at the top, dark burgundy coat touching the bottom edge."""
+    a = np.zeros((80, 100, 3), np.float32)
+    a[:50, :] = (0.07, 0.10, 0.16)          # dim indigo sky touching top/sides (lum ~0.10)
+    a[18:48, 36:64] = (0.85, 0.68, 0.55)    # bright face separating top sky from coat
+    a[48:, 15:85] = (0.18, 0.10, 0.10)      # dark burgundy coat touching bottom edge (lum ~0.12)
+    a[48:, :15] = (0.07, 0.10, 0.16)        # lower-left sky
+    a[48:, 85:] = (0.07, 0.10, 0.16)        # lower-right sky
+
+    all_edges = ah.flood_background(a, tolerance=0.12, lum_max=0.25, edges="all")
+    top_only = ah.flood_background(a, tolerance=0.12, lum_max=0.25, edges="top")
+    assert all_edges[65, 50]                # seeding bottom eats the dark coat
+    assert not top_only[65, 50]             # seeding top only preserves the coat
+    assert top_only[5, 10] and top_only[65, 5] and top_only[65, 95]  # sky at top and lower corners is removed
+
+
 def test_new_options_end_to_end(tmp_path, sphere_png):
     out = tmp_path / "o"
-    run("image", sphere_png, "--cols", 50, "--shadow-lift", 0.7, "--bg-mode", "flood", "--autocrop", "--crop", "0,0,1,1",
+    run("image", sphere_png, "--cols", 50, "--shadow-lift", 0.7, "--bg-mode", "flood",
+        "--bg-flood-edges", "top,left,right", "--autocrop", "--crop", "0,0,1,1",
         "--formats", "txt,png,json", "--out-dir", out, "--name", "all")
     assert (out / "all.png").stat().st_size > 0
 

@@ -13,7 +13,7 @@ Detailed ASCII art comes from **high resolution plus a real source**, not from c
 
 1. **Find out what the source is.** The script converts; it cannot invent a picture.
    - User supplied an image/GIF/frames/OBJ → use it.
-   - No source → ask for one, or generate one (draw it with Pillow/NumPy, build a parametric mesh and write an `.obj`, or use an image-generation tool if the session has one). Say clearly which route you took.
+   - No source (or re-styling a photo into themes) → ask for one, or generate one (draw it with Pillow/NumPy, build a parametric mesh and write an `.obj`, or use an image-generation tool if the session has one). Say clearly which route you took. When generating themed portraits for ASCII conversion, aim for tight chest-up framing (~80–85% fill), a dark uncluttered backdrop, and strong directional/rim lighting so facial structure and outfits separate cleanly.
    - Copyright: do not convert someone else's artwork into something the user will publish unless they own it or it is CC0/permissively licensed. For public repos prefer own/CC0 sources.
 2. **Pick the command.**
    - `image` – one still picture.
@@ -41,8 +41,10 @@ Detailed ASCII art comes from **high resolution plus a real source**, not from c
 | Too noisy / busy | lower `--cols`, raise `--quant` |
 | Letters/digits make small cells look like text | `--charset smooth` (default, ` .:;+*%#$@`); `--charset detailed` is the old 70-character set; or pass your own characters |
 | Person/portrait photo, subject small in frame | `--autocrop` (crops to the most prominent bright subject; dim set pieces/props stay out; `--autocrop all` = every non-background cell) or `--crop x0,y0,x1,y1` (0..1 fractions) - same box for every GIF frame |
+| Two-person / couple portrait lacks facial detail | raise `--cols 220–240` (two faces share the row, so 160–200 cols gives each face too few cells for glasses/eyes) |
 | Dark, saturated clothing stays sparse | `--shadow-lift 0.5`–`1` (opens dark tones, highlights untouched; 0 = off) |
 | Dark/coloured backdrop (not black) shows up | `--bg-mode flood` (every dim border cell seeds a fill with its own colour, so dim panels touching the edge go too; `--bg-tolerance` 0.08–0.2 = colour step, `--bg-flood-max` 0.35 = brightness ceiling that keeps it out of the subject) |
+| Chest-up portrait: `--bg-mode flood` eats dark coat/cloak at the bottom | `--bg-flood-edges top` (or `top,left,right` with smaller `--bg-tolerance 0.04–0.08` and `--bg-flood-max 0.15–0.22`) so dark garments touching the bottom edge do not seed the fill; or use `--bg-mode threshold --bg-threshold 0.04–0.07` |
 | Dark subject disappears | lower `--bg-threshold` (e.g. 0.02), raise `--min-brightness` |
 | Background shows up as characters | raise `--bg-threshold` (0.08–0.15) |
 | Washed out | `--black-point 5 --white-point 98`, `--gamma 1.1` |
@@ -55,7 +57,7 @@ Detailed ASCII art comes from **high resolution plus a real source**, not from c
 ```
 python scripts/ascii_hd.py image person.jpg --cols 200 --autocrop --shadow-lift 0.6 --gamma 0.7 --min-brightness 0.45 --bg-threshold 0.10 --formats png,html,txt --out-dir out
 ```
-Add `--bg-mode flood` if a coloured backdrop remains. Keep `--edges 0` (realistic shading, no outline).
+For tight chest-up or two-person portraits (subject already fills the frame, dark jacket touches the bottom edge): skip `--autocrop`, use `--cols 220–240 --shadow-lift 0.75–0.85 --gamma 0.74 --min-brightness 0.44 --bg-threshold 0.05–0.08`, and if a dim sky remains above the subject use `--bg-mode flood --bg-flood-edges top --bg-flood-max 0.20` (avoid seeding from `bottom`). Keep `--edges 0` (realistic shading, no outline).
 
 Tone mapping uses **measured ink density** of the chosen font, so brightness steps stay even. OBJ turntables are lit like a studio shot (key light, soft fill, sky term, specular highlight, gentle rim) so the form reads in 3D without outlines. Contrast levels are computed once across all frames, so animations do not flicker.
 

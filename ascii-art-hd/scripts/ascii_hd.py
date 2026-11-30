@@ -25,7 +25,7 @@ import math
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, List, Optional, Sequence, Tuple
+from typing import Iterator, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageSequence
@@ -121,19 +121,50 @@ def lift_shadows(lum: np.ndarray, amount: float) -> np.ndarray:
     return np.clip(lum + 0.6 * amount * np.sqrt(lum) * (1.0 - lum) ** 2, 0.0, 1.0)
 
 
-def flood_background(small: np.ndarray, tolerance: float, lum_max: float = 0.35) -> np.ndarray:
-    """Dim cells reachable from the picture border through similar-coloured neighbours (dark/coloured backdrops).
+def parse_flood_edges(text: str) -> Set[str]:
+    """Parse '--bg-flood-edges' into a subset of {'top', 'bottom', 'left', 'right'}."""
+    aliases = {"all": ("top", "bottom", "left", "right"), "sides": ("left", "right")}
+    out: Set[str] = set()
+    for raw in text.split(","):
+        tok = raw.strip().lower()
+        if not tok:
+            continue
+        if tok in aliases:
+            out.update(aliases[tok])
+        elif tok in {"top", "bottom", "left", "right"}:
+            out.add(tok)
+        else:
+            raise SystemExit(
+                f"--bg-flood-edges expects 'all', 'sides', or comma-separated top/bottom/left/right, got {text!r}"
+            )
+    if not out:
+        raise SystemExit("--bg-flood-edges cannot be empty")
+    return out
 
-    Every dim border cell (luminance < lum_max) seeds the fill with its own colour, so a dim panel touching the edge
-    is removed as well as the black floor. The fill spreads to a dim neighbour when their RGB distance is
+
+def flood_background(small: np.ndarray, tolerance: float, lum_max: float = 0.35,
+                     edges: str = "all") -> np.ndarray:
+    """Dim cells reachable from selected picture borders through similar-coloured neighbours (dark/coloured backdrops).
+
+    Each dim cell on the selected border(s) (luminance < lum_max) seeds the fill with its own colour, so a dim panel
+    or sky touching the edge is removed without touching dark clothing on unselected edges (e.g. --bg-flood-edges top
+    or top,left,right on chest-up portraits). The fill spreads to a dim neighbour when their RGB distance is
     <= tolerance (0..1 scale). Cells brighter than lum_max never join, so it cannot leak into a bright subject.
     """
     rows, cols = small.shape[:2]
     dim = luminance(small) < lum_max
     edge_v = (np.linalg.norm(small[1:] - small[:-1], axis=2) <= tolerance) & dim[1:] & dim[:-1]
     edge_h = (np.linalg.norm(small[:, 1:] - small[:, :-1], axis=2) <= tolerance) & dim[:, 1:] & dim[:, :-1]
+    seed_edges = parse_flood_edges(edges)
     seen = np.zeros((rows, cols), dtype=bool)
-    seen[0], seen[-1], seen[:, 0], seen[:, -1] = dim[0], dim[-1], dim[:, 0], dim[:, -1]
+    if "top" in seed_edges:
+        seen[0] = dim[0]
+    if "bottom" in seed_edges:
+        seen[-1] = dim[-1]
+    if "left" in seed_edges:
+        seen[:, 0] |= dim[:, 0]
+    if "right" in seed_edges:
+        seen[:, -1] |= dim[:, -1]
     while True:                          # vectorised propagation; stops when nothing new joins
         before = int(seen.sum())
         seen[1:] |= seen[:-1] & edge_v
@@ -153,7 +184,12 @@ def cell_grid(img: Image.Image, args) -> Tuple[np.ndarray, np.ndarray, np.ndarra
     lum = luminance(small)
     live = (a > 0.5) & (lum >= args.bg_threshold)   # dark background -> empty cell (judged on the raw luminance)
     if getattr(args, "bg_mode", "threshold") == "flood":
-        live &= ~flood_background(small, getattr(args, "bg_tolerance", 0.12), getattr(args, "bg_flood_max", 0.35))
+        live &= ~flood_background(
+            small,
+            getattr(args, "bg_tolerance", 0.12),
+            getattr(args, "bg_flood_max", 0.35),
+            getattr(args, "bg_flood_edges", "all"),
+        )
     return small, lift_shadows(lum, getattr(args, "shadow_lift", 0.0)), live
 
 
@@ -623,6 +659,9 @@ def common_args(p: argparse.ArgumentParser) -> None:
     g.add_argument("--bg-flood-max", type=float, default=0.35,
                    help="flood mode: only cells darker than this luminance can become background, so the fill never "
                         "leaks into a bright subject (default 0.35)")
+    g.add_argument("--bg-flood-edges", default="all",
+                   help="flood mode: which border edges seed the fill - all (default), sides, or comma-separated "
+                        "top,bottom,left,right (use top or top,left,right when dark clothing touches the bottom edge)")
     k = p.add_argument_group("crop")
     k.add_argument("--crop", default=None, metavar="x0,y0,x1,y1",
                    help="keep only this part of the picture, as fractions 0..1 (e.g. 0.2,0,0.8,1); same box for all frames")
